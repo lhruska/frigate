@@ -11,6 +11,7 @@ import numpy as np
 
 from frigate.camera import PTZMetrics
 from frigate.camera_analytics.pipeline import (
+    PreRollFrameBuffer,
     annotate_tracked_objects,
     box_iou,
     external_detections_to_frigate,
@@ -23,6 +24,7 @@ from frigate.camera_analytics.types import (
 from frigate.config import FrigateConfig
 from frigate.config.camera.analytics import (
     CameraAnalyticsConfig,
+    CameraAnalyticsGateConfig,
     CameraAnalyticsMotionSourceEnum,
     CameraAnalyticsProviderConfig,
 )
@@ -175,6 +177,24 @@ class TestPipelineHelpers(unittest.TestCase):
         self.assertEqual(objs[0][0], "person")
         self.assertEqual(len(attrs), 1)
         self.assertEqual(attrs[0][0], "face")
+
+    def test_pre_roll_buffer_disabled_and_subsampling(self) -> None:
+        disabled = PreRollFrameBuffer(max_frames=0)
+        frame = np.zeros((4, 4), dtype=np.uint8)
+        disabled.push(1.0, frame)
+        self.assertEqual(len(disabled), 0)
+        self.assertEqual(disabled.drain(), [])
+
+        buf = PreRollFrameBuffer(max_frames=10)
+        for i in range(12):
+            buf.push(100.0 + i * 0.2, np.full((2, 2), i, dtype=np.uint8))
+        self.assertEqual(len(buf), 10)
+        replayed = buf.drain(max_replay_frames=5)
+        self.assertEqual(len(buf), 0)
+        self.assertEqual(len(replayed), 5)
+        # Oldest retained (i=2) and newest (i=11) are preserved in order
+        self.assertAlmostEqual(replayed[0][0], 100.4)
+        self.assertAlmostEqual(replayed[-1][0], 102.2)
 
 
 class TestProcessFramesAnalyticsModes(unittest.TestCase):
@@ -375,6 +395,36 @@ class TestProcessFramesAnalyticsModes(unittest.TestCase):
 
         self.assertEqual(motion_det.detect.call_count, 2)
         self.assertGreaterEqual(obj_det.detect.call_count, 1)
+
+    def test_gate_mode_pre_roll_initializes_tracker_on_first_open_frame(self) -> None:
+        cfg = CameraAnalyticsConfig(
+            enabled=True,
+            mode=AnalyticsModeEnum.gate,
+            provider=CameraAnalyticsProviderConfig(type="onvif_events"),
+            gate=CameraAnalyticsGateConfig(pre_roll=2.0, post_roll=10.0),
+        )
+
+        class _DelayedOpenStub(_StubAnalyticsManager):
+            def is_gate_open(self, frame_time: float) -> bool:
+                # Closed for first 3 frames (1000.0, 1000.2, 1000.4), opens on frame #4 (1000.6)
+                return frame_time >= 1000.6
+
+        stub = _DelayedOpenStub()
+        outputs, motion_det, obj_det = self._run_frames(
+            cfg,
+            stub,
+            detector_outputs=[("person", 0.9, (0.2, 0.2, 0.8, 0.6))],
+            num_frames=4,
+        )
+        # During the 3 closed frames no objects existed; on the VERY FIRST open frame (#4),
+        # replayed pre-roll frames have already initialized the NorfairTracker!
+        self.assertEqual(outputs[2][3], {})
+        _, _, _, detections, _, _ = outputs[3]
+        self.assertGreaterEqual(len(detections), 1)
+        self.assertTrue(all(d["label"] == "person" for d in detections.values()))
+        # motion_detector warmed up on 3 pre-roll frames + 1 live open frame = 4 calls
+        self.assertEqual(motion_det.detect.call_count, 4)
+        self.assertGreaterEqual(obj_det.detect.call_count, 4)
 
 
 if __name__ == "__main__":

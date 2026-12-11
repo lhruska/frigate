@@ -13,6 +13,7 @@ import cv2
 from frigate.camera import CameraMetrics, PTZMetrics
 from frigate.camera_analytics.manager import CameraAnalyticsManager
 from frigate.camera_analytics.pipeline import (
+    PreRollFrameBuffer,
     annotate_tracked_objects,
     external_detections_to_frigate,
     extract_motion_boxes,
@@ -224,6 +225,16 @@ def process_frames(
     stationary_frame_counter = 0
     camera_enabled = True
     prev_gate_open = False
+    pre_roll_buffer = PreRollFrameBuffer(
+        max_frames=int(
+            round(
+                camera_config.camera_analytics.gate.pre_roll * camera_config.detect.fps
+            )
+        )
+        if camera_config.camera_analytics.enabled
+        and camera_config.camera_analytics.mode == AnalyticsModeEnum.gate
+        else 0
+    )
 
     region_min_size = get_min_region_size(model_config)
 
@@ -254,6 +265,17 @@ def process_frames(
         if "camera_analytics" in updated_configs:
             analytics_manager.update_config(
                 camera_config, camera_config.camera_analytics
+            )
+            pre_roll_buffer.set_capacity(
+                int(
+                    round(
+                        camera_config.camera_analytics.gate.pre_roll
+                        * camera_config.detect.fps
+                    )
+                )
+                if camera_config.camera_analytics.enabled
+                and camera_config.camera_analytics.mode == AnalyticsModeEnum.gate
+                else 0
             )
 
         if (
@@ -330,6 +352,51 @@ def process_frames(
             prev_gate_open = gate_open
         else:
             prev_gate_open = False
+            pre_roll_buffer.clear()
+
+        if gate_just_opened and len(pre_roll_buffer) > 0 and camera_config.detect.enabled:
+            pre_frames = pre_roll_buffer.drain(max_replay_frames=5)
+            square_size = min(frame_shape[0], frame_shape[1])
+            fallback_regions = [(0, 0, square_size, square_size)]
+            if frame_shape[1] > square_size:
+                fallback_regions.append(
+                    (frame_shape[1] - square_size, 0, frame_shape[1], square_size)
+                )
+            for pre_time, pre_frame in pre_frames:
+                pre_motion = motion_detector.detect(pre_frame)
+                pre_regions: list[tuple[int, int, int, int]] = []
+                if pre_motion and not motion_detector.is_calibrating():
+                    pre_clusters = get_cluster_candidates(
+                        frame_shape, region_min_size, pre_motion
+                    )
+                    pre_regions = [
+                        get_cluster_region(
+                            frame_shape, region_min_size, candidate, pre_motion
+                        )
+                        for candidate in pre_clusters
+                    ]
+                if not pre_regions:
+                    pre_regions = list(fallback_regions)
+                pre_dets: list[Any] = []
+                for pre_region in pre_regions:
+                    pre_dets.extend(
+                        detect(
+                            camera_config.detect,
+                            object_detector,
+                            pre_frame,
+                            model_config,
+                            pre_region,
+                            camera_config.objects.track,
+                            camera_config.objects.filters,
+                        )
+                    )
+                pre_consolidated = reduce_detections(frame_shape, pre_dets)
+                pre_tracked = [
+                    d for d in pre_consolidated if d[0] not in all_attributes
+                ]
+                object_tracker.match_and_update(
+                    f"{camera_config.name}_preroll", pre_time, pre_tracked
+                )
 
         ext_detections = (
             analytics_manager.lookup(frame_time)
@@ -368,6 +435,12 @@ def process_frames(
         if not camera_config.detect.enabled or (
             analytics_mode == AnalyticsModeEnum.gate and not gate_open
         ):
+            if (
+                analytics_mode == AnalyticsModeEnum.gate
+                and not gate_open
+                and camera_config.detect.enabled
+            ):
+                pre_roll_buffer.push(frame_time, frame)
             object_tracker.match_and_update(frame_name, frame_time, [])
         elif analytics_mode == AnalyticsModeEnum.camera:
             ext_obj_dets, ext_attr_dets = external_detections_to_frigate(

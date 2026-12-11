@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections import deque
 from typing import Any
+
+import numpy as np
 
 from frigate.util.object import (
     get_cluster_candidates,
@@ -187,3 +190,63 @@ def annotate_tracked_objects(
 
         if recent_camera_events:
             obj["camera_events"] = list(recent_camera_events)
+
+
+class PreRollFrameBuffer:
+    """Bounded ring buffer of YUV frames captured while gate mode is closed.
+
+    When a camera trigger opens the gate after an ONVIF latency delay (typically
+    1-2 seconds), replaying buffered frames warms up Frigate's motion background
+    model and pre-initializes NorfairTracker so the object is active on the very
+    first live frame. Setting ``max_frames=0`` disables buffering with zero RAM
+    overhead.
+    """
+
+    def __init__(self, max_frames: int = 0) -> None:
+        self._max_frames = max(0, max_frames)
+        self._frames: deque[tuple[float, np.ndarray]] = deque(
+            maxlen=self._max_frames if self._max_frames > 0 else None
+        )
+
+    @property
+    def max_frames(self) -> int:
+        return self._max_frames
+
+    def set_capacity(self, max_frames: int) -> None:
+        """Resize or disable the ring buffer dynamically on live config updates."""
+        new_max = max(0, max_frames)
+        if new_max == self._max_frames:
+            return
+        self._max_frames = new_max
+        if new_max == 0:
+            self._frames = deque()
+        else:
+            existing = list(self._frames)[-new_max:]
+            self._frames = deque(existing, maxlen=new_max)
+
+    def push(self, frame_time: float, frame: np.ndarray) -> None:
+        """Store a copy of frame when buffering is enabled."""
+        if self._max_frames <= 0:
+            return
+        self._frames.append((frame_time, frame.copy()))
+
+    def clear(self) -> None:
+        """Release all buffered frames."""
+        if self._frames:
+            self._frames.clear()
+
+    def drain(self, max_replay_frames: int = 5) -> list[tuple[float, np.ndarray]]:
+        """Drain buffered frames in chronological order, subsampling if needed."""
+        if not self._frames:
+            return []
+        items = list(self._frames)
+        self._frames.clear()
+        if max_replay_frames <= 0 or len(items) <= max_replay_frames:
+            return items
+        # Uniformly subsample while always keeping the oldest and newest frames
+        step = (len(items) - 1) / (max_replay_frames - 1)
+        indices = sorted({round(i * step) for i in range(max_replay_frames)})
+        return [items[i] for i in indices]
+
+    def __len__(self) -> int:
+        return len(self._frames)
