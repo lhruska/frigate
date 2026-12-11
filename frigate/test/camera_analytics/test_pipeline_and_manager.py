@@ -316,6 +316,36 @@ class TestProcessFramesAnalyticsModes(unittest.TestCase):
         self.assertEqual(tracked["source"], "both")
         self.assertTrue(tracked["camera_verified"])
 
+    def test_propose_mode_forwards_camera_motion_boxes_without_running_detector(
+        self,
+    ) -> None:
+        cfg = CameraAnalyticsConfig(
+            enabled=True,
+            mode=AnalyticsModeEnum.propose,
+            provider=CameraAnalyticsProviderConfig(type="tapo_sei"),
+        )
+        stub = _StubAnalyticsManager(
+            detections=[
+                ExternalDetection(
+                    1000.0,
+                    "motion",
+                    1.0,
+                    (0.1, 0.2, 0.4, 0.6),
+                    "tapo_sei",
+                    1,
+                    is_motion=True,
+                ),
+            ]
+        )
+        outputs, motion_det, obj_det = self._run_frames(cfg, stub, num_frames=2)
+        self.assertEqual(motion_det.detect.call_count, 0)
+        self.assertEqual(obj_det.detect.call_count, 0)
+        _, _, _, detections, motion_boxes, regions = outputs[-1]
+        self.assertEqual(detections, {})
+        self.assertEqual(regions, [])
+        self.assertEqual(len(motion_boxes), 1)
+        self.assertEqual(motion_boxes[0], (128, 144, 512, 432))
+
     def test_gate_mode_closed_skips_motion_and_detector_with_camera_motion_marker(
         self,
     ) -> None:

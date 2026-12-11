@@ -79,11 +79,14 @@ class TestTapoSeiProvider(unittest.TestCase):
             else:
                 dets, events = provider.map_sei_messages(msgs, frame_time=1000.0)
                 for det in dets:
+                    self.assertLess(det.box[0], det.box[2])
+                    self.assertLess(det.box[1], det.box[3])
+                    if det.is_motion:
+                        self.assertEqual(det.label, "motion")
+                        continue
                     self.assertEqual(det.label, "person")
                     self.assertAlmostEqual(det.score, 0.82)
                     self.assertFalse(det.is_attribute)
-                    self.assertLess(det.box[0], det.box[2])
-                    self.assertLess(det.box[1], det.box[3])
                     people_count += 1
                 for ev in events:
                     self.assertEqual(ev.kind, "motion")

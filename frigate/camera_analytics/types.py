@@ -29,7 +29,7 @@ class ProviderCapabilities:
 
 @dataclass(frozen=True, slots=True)
 class ExternalDetection:
-    """Normalized object or attribute bounding box reported by a camera."""
+    """Normalized object, attribute, or motion bounding box reported by a camera."""
 
     frame_time: float
     label: str
@@ -38,6 +38,7 @@ class ExternalDetection:
     source: str
     raw_type: str | int
     is_attribute: bool = False
+    is_motion: bool = False
 
 
 @dataclass(frozen=True, slots=True)

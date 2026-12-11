@@ -434,6 +434,20 @@ class TapoSeiProvider(AnalyticsProvider):
                             raw_topic=f"tapo_sei:{box.type_name}",
                         )
                     )
+                    if box.type_name == "motion":
+                        detections.append(
+                            ExternalDetection(
+                                frame_time=frame_time,
+                                label="motion",
+                                score=1.0,
+                                box=(box.x1, box.y1, box.x2, box.y2),
+                                source=self.type_key,
+                                raw_type=(
+                                    box.raw_type if box.raw_type is not None else 1
+                                ),
+                                is_motion=True,
+                            )
+                        )
                     continue
 
                 mapped_label = self._label_map.get(box.type_name)

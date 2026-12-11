@@ -50,6 +50,21 @@ def normalized_to_pixel_box(
     return (x_min, y_min, x_max, y_max)
 
 
+def extract_motion_boxes(
+    ext_detections: list[ExternalDetection],
+    frame_shape: tuple[int, int],
+) -> list[tuple[int, int, int, int]]:
+    """Extract pixel-space motion boxes reported by a camera (for classifiers/recordings)."""
+    boxes: list[tuple[int, int, int, int]] = []
+    for ext in ext_detections:
+        if not ext.is_motion:
+            continue
+        px_box = normalized_to_pixel_box(ext.box, frame_shape)
+        if px_box is not None:
+            boxes.append(px_box)
+    return boxes
+
+
 def external_detections_to_frigate(
     ext_detections: list[ExternalDetection],
     frame_shape: tuple[int, int],
@@ -68,6 +83,8 @@ def external_detections_to_frigate(
     attribute_detections: list[tuple[Any, ...]] = []
 
     for ext in ext_detections:
+        if ext.is_motion:
+            continue
         px_box = normalized_to_pixel_box(ext.box, frame_shape)
         if px_box is None:
             continue
@@ -98,7 +115,7 @@ def propose_regions_from_detections(
     """Build Frigate square detection regions around external camera boxes."""
     candidate_boxes: list[tuple[int, int, int, int]] = []
     for ext in ext_detections:
-        if ext.is_attribute:
+        if ext.is_attribute or ext.is_motion:
             continue
         px_box = normalized_to_pixel_box(ext.box, frame_shape)
         if px_box is not None and not inside_any(px_box, existing_regions):
@@ -128,7 +145,7 @@ def annotate_tracked_objects(
 
     ext_px: list[tuple[ExternalDetection, tuple[int, int, int, int]]] = []
     for ext in ext_detections:
-        if ext.is_attribute:
+        if ext.is_attribute or ext.is_motion:
             continue
         px_box = normalized_to_pixel_box(ext.box, frame_shape)
         if px_box is not None:

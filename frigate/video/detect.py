@@ -15,6 +15,7 @@ from frigate.camera_analytics.manager import CameraAnalyticsManager
 from frigate.camera_analytics.pipeline import (
     annotate_tracked_objects,
     external_detections_to_frigate,
+    extract_motion_boxes,
     propose_regions_from_detections,
 )
 from frigate.camera_analytics.types import AnalyticsModeEnum
@@ -346,6 +347,10 @@ def process_frames(
             analytics_mode == AnalyticsModeEnum.gate and gate_open
         ):
             motion_boxes = motion_detector.detect(frame)
+        elif analytics_mode in (AnalyticsModeEnum.propose, AnalyticsModeEnum.camera):
+            # Forward camera-reported motion boxes to downstream state classifiers
+            # and recording metadata without running CPU motion detection.
+            motion_boxes = extract_motion_boxes(ext_detections, frame_shape)
         elif (
             analytics_mode == AnalyticsModeEnum.gate
             and not gate_open
