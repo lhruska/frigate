@@ -213,11 +213,16 @@ class CameraAnalyticsManager:
             loop.run_until_complete(
                 provider.run(self._on_detection, self._on_event, stop_async)
             )
-        except Exception:
+        except Exception as err:
+            provider.stats.connected = False
+            provider.stats.last_error = f"{type(err).__name__}: {err}"
+            self._publish_stats(force=True)
             logger.exception(
                 "Unhandled error in camera_analytics loop for %s", self.camera_name
             )
         finally:
+            provider.stats.connected = False
+            self._publish_stats(force=True)
             try:
                 pending = asyncio.all_tasks(loop)
                 for task in pending:

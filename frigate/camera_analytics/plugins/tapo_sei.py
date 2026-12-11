@@ -476,7 +476,14 @@ class TapoSeiProvider(AnalyticsProvider):
                 backoff_s = 1.0
             except asyncio.CancelledError:
                 raise
-            except (OSError, asyncio.TimeoutError, EOFError, RuntimeError) as err:
+            except (
+                OSError,
+                asyncio.TimeoutError,
+                asyncio.IncompleteReadError,
+                asyncio.LimitOverrunError,
+                EOFError,
+                RuntimeError,
+            ) as err:
                 self.stats.connected = False
                 self.stats.reconnects += 1
                 self.stats.last_error = f"{type(err).__name__}: {err}"
@@ -511,7 +518,8 @@ class TapoSeiProvider(AnalyticsProvider):
         clean_url = f"rtsp://{host}:{port}{path}"
 
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=self._io_timeout_s
+            asyncio.open_connection(host, port, limit=1024 * 1024),
+            timeout=self._io_timeout_s,
         )
         cseq = 0
         session_id = ""
@@ -647,11 +655,33 @@ class TapoSeiProvider(AnalyticsProvider):
                     reader.readexactly(1), timeout=self._io_timeout_s
                 )
                 if prefix != b"$":
-                    # Consume inline RTSP keepalive response line
-                    await asyncio.wait_for(
-                        reader.readuntil(b"\r\n"), timeout=self._io_timeout_s
+                    if prefix == b"R":
+                        # Drain complete inline RTSP response (e.g. OPTIONS 200 OK)
+                        # including any optional body so '$' RTP framing stays aligned.
+                        resp_hdr = await asyncio.wait_for(
+                            reader.readuntil(b"\r\n\r\n"), timeout=self._io_timeout_s
+                        )
+                        hdr_text = (prefix + resp_hdr[:-4]).decode(
+                            "latin-1", errors="replace"
+                        )
+                        content_len = 0
+                        for line in hdr_text.split("\r\n")[1:]:
+                            if ":" in line:
+                                k, v = line.split(":", 1)
+                                if k.strip().lower() == "content-length":
+                                    try:
+                                        content_len = int(v.strip())
+                                    except ValueError:
+                                        content_len = 0
+                        if content_len > 0:
+                            await asyncio.wait_for(
+                                reader.readexactly(content_len),
+                                timeout=self._io_timeout_s,
+                            )
+                        continue
+                    raise RuntimeError(
+                        f"RTSP interleaved framing desynchronized (byte=0x{prefix[0]:02x})"
                     )
-                    continue
 
                 chan_len = await asyncio.wait_for(
                     reader.readexactly(3), timeout=self._io_timeout_s
