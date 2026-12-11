@@ -240,7 +240,7 @@ class OnvifEventsProvider(AnalyticsProvider):
         backoff_s = 1.0
         # Tapo cameras close TCP sockets after SOAP responses, so force_close
         # prevents aiohttp from trying to reuse stale keep-alive connections.
-        timeout = aiohttp.ClientTimeout(total=30.0, sock_connect=6.0, sock_read=20.0)
+        timeout = aiohttp.ClientTimeout(total=25.0, sock_connect=6.0, sock_read=15.0)
         connector = aiohttp.TCPConnector(force_close=True)
 
         async with aiohttp.ClientSession(
@@ -287,14 +287,21 @@ class OnvifEventsProvider(AnalyticsProvider):
         self.stats.connected = False
 
     async def _soap_post(
-        self, session: Any, url: str, body_xml: str
+        self,
+        session: Any,
+        url: str,
+        body_xml: str,
+        timeout: Any | None = None,
     ) -> bytes:
         payload = build_soap_envelope(body_xml, self._username, self._password)
         headers = {
             "Content-Type": "application/soap+xml; charset=utf-8",
             "Connection": "close",
         }
-        async with session.post(url, data=payload, headers=headers) as resp:
+        kwargs: dict[str, Any] = {"data": payload, "headers": headers}
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        async with session.post(url, **kwargs) as resp:
             raw = await resp.read()
             if resp.status >= 400:
                 raise RuntimeError(f"ONVIF HTTP {resp.status}")
@@ -346,14 +353,26 @@ class OnvifEventsProvider(AnalyticsProvider):
         try:
             while not stop_event.is_set():
                 if time.monotonic() - last_renew >= 45.0:
-                    await self._soap_post(
-                        session,
-                        sub_addr,
-                        '<wsnt:Renew xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2">'
-                        "<wsnt:TerminationTime>PT120S</wsnt:TerminationTime>"
-                        "</wsnt:Renew>",
-                    )
-                    last_renew = time.monotonic()
+                    try:
+                        await self._soap_post(
+                            session,
+                            sub_addr,
+                            '<wsnt:Renew xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2">'
+                            "<wsnt:TerminationTime>PT120S</wsnt:TerminationTime>"
+                            "</wsnt:Renew>",
+                        )
+                        last_renew = time.monotonic()
+                        consecutive_timeouts = 0
+                    except asyncio.TimeoutError:
+                        consecutive_timeouts += 1
+                        logger.debug(
+                            "Camera %s ONVIF Renew timed out (%d/3)",
+                            self.camera_name,
+                            consecutive_timeouts,
+                        )
+                        if consecutive_timeouts >= 3:
+                            raise
+                        continue
 
                 try:
                     pull_raw = await self._soap_post(
@@ -366,11 +385,16 @@ class OnvifEventsProvider(AnalyticsProvider):
                     )
                     consecutive_timeouts = 0
                 except asyncio.TimeoutError:
-                    # Some Tapo firmware occasionally delays empty PullMessages
-                    # replies beyond Timeout; tolerate a single quiet timeout
-                    # before recreating the subscription.
+                    # Quiet cameras on weak WiFi or certain Tapo firmware builds
+                    # occasionally delay empty PullMessages replies beyond sock_read;
+                    # absorb transient quiet timeouts before recreating the subscription.
                     consecutive_timeouts += 1
-                    if consecutive_timeouts >= 2:
+                    logger.debug(
+                        "Camera %s ONVIF PullMessages timed out (%d/3)",
+                        self.camera_name,
+                        consecutive_timeouts,
+                    )
+                    if consecutive_timeouts >= 3:
                         raise
                     continue
 
@@ -380,13 +404,16 @@ class OnvifEventsProvider(AnalyticsProvider):
                     self.stats.last_seen = ev.timestamp
                     on_event(ev)
         finally:
+            import aiohttp
+
             try:
                 await self._soap_post(
                     session,
                     sub_addr,
                     '<wsnt:Unsubscribe xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"/>',
+                    timeout=aiohttp.ClientTimeout(total=3.0),
                 )
-            except (RuntimeError, OSError):
+            except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError, OSError):
                 pass
 
     async def _run_push(
