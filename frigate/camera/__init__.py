@@ -1,6 +1,6 @@
 import multiprocessing as mp
 import queue
-from multiprocessing.managers import SyncManager, ValueProxy
+from multiprocessing.managers import DictProxy, SyncManager, ValueProxy
 from multiprocessing.sharedctypes import Synchronized
 from multiprocessing.synchronize import Event
 
@@ -22,6 +22,7 @@ class CameraMetrics:
     ffmpeg_pid: ValueProxy[int]
     reconnects_last_hour: ValueProxy[int]
     stalls_last_hour: ValueProxy[int]
+    camera_analytics_stats: DictProxy
 
     def __init__(self, manager: SyncManager):
         self.camera_fps = manager.Value("d", 0)
@@ -40,6 +41,7 @@ class CameraMetrics:
         self.ffmpeg_pid = manager.Value("i", 0)
         self.reconnects_last_hour = manager.Value("i", 0)
         self.stalls_last_hour = manager.Value("i", 0)
+        self.camera_analytics_stats = manager.dict()
 
 
 class PTZMetrics:

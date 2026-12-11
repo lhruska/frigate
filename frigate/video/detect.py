@@ -11,8 +11,16 @@ from typing import Any
 import cv2
 
 from frigate.camera import CameraMetrics, PTZMetrics
+from frigate.camera_analytics.manager import CameraAnalyticsManager
+from frigate.camera_analytics.pipeline import (
+    annotate_tracked_objects,
+    external_detections_to_frigate,
+    propose_regions_from_detections,
+)
+from frigate.camera_analytics.types import AnalyticsModeEnum
 from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import CameraConfig, DetectConfig, LoggerConfig, ModelConfig
+from frigate.config.camera.analytics import CameraAnalyticsMotionSourceEnum
 from frigate.config.camera.camera import CameraTypeEnum
 from frigate.config.camera.updater import (
     CameraConfigUpdateEnum,
@@ -189,12 +197,14 @@ def process_frames(
     ptz_metrics: PTZMetrics,
     region_grid: list[list[dict[str, Any]]],
     exit_on_empty: bool = False,
+    analytics_manager: CameraAnalyticsManager | None = None,
 ):
     next_region_update = get_tomorrow_at_time(2)
     config_subscriber = CameraConfigUpdateSubscriber(
         None,
         {camera_config.name: camera_config},
         [
+            CameraConfigUpdateEnum.camera_analytics,
             CameraConfigUpdateEnum.detect,
             CameraConfigUpdateEnum.enabled,
             CameraConfigUpdateEnum.motion,
@@ -202,12 +212,17 @@ def process_frames(
         ],
     )
 
+    owns_analytics_manager = analytics_manager is None
+    if analytics_manager is None:
+        analytics_manager = CameraAnalyticsManager(camera_config, camera_metrics)
+
     fps_tracker = EventsPerSecond()
     fps_tracker.start()
 
     startup_scan = True
     stationary_frame_counter = 0
     camera_enabled = True
+    prev_gate_open = False
 
     region_min_size = get_min_region_size(model_config)
 
@@ -234,6 +249,11 @@ def process_frames(
         if "motion" in updated_configs:
             motion_detector.config = camera_config.motion
             motion_detector.update_mask()
+
+        if "camera_analytics" in updated_configs:
+            analytics_manager.update_config(
+                camera_config, camera_config.camera_analytics
+            )
 
         if (
             not camera_enabled
@@ -289,15 +309,76 @@ def process_frames(
             )
             continue
 
-        # look for motion if enabled
-        motion_boxes = motion_detector.detect(frame)
+        analytics_cfg = camera_config.camera_analytics
+        analytics_active = (
+            analytics_cfg.enabled and analytics_cfg.mode != AnalyticsModeEnum.frigate
+        )
+        analytics_mode = (
+            analytics_cfg.mode if analytics_active else AnalyticsModeEnum.frigate
+        )
+        if analytics_cfg.enabled:
+            analytics_manager.publish_stats_if_due(frame_time)
+
+        gate_open = True
+        gate_just_opened = False
+        if analytics_mode == AnalyticsModeEnum.gate:
+            gate_open = analytics_manager.is_gate_open(frame_time)
+            if gate_open and not prev_gate_open:
+                startup_scan = True
+                gate_just_opened = True
+            prev_gate_open = gate_open
+        else:
+            prev_gate_open = False
+
+        ext_detections = (
+            analytics_manager.lookup(frame_time)
+            if analytics_mode
+            in (
+                AnalyticsModeEnum.verify,
+                AnalyticsModeEnum.propose,
+                AnalyticsModeEnum.camera,
+            )
+            else []
+        )
+
+        # look for motion only when needed by the active analytics mode
+        if analytics_mode in (AnalyticsModeEnum.frigate, AnalyticsModeEnum.verify) or (
+            analytics_mode == AnalyticsModeEnum.gate and gate_open
+        ):
+            motion_boxes = motion_detector.detect(frame)
+        elif (
+            analytics_mode == AnalyticsModeEnum.gate
+            and not gate_open
+            and analytics_cfg.motion_source == CameraAnalyticsMotionSourceEnum.camera
+            and analytics_manager.is_motion_active(frame_time)
+        ):
+            motion_boxes = [(0, 0, 1, 1)]
+        else:
+            motion_boxes = []
 
         regions = []
         consolidated_detections = []
 
-        # if detection is disabled
-        if not camera_config.detect.enabled:
+        # if detection is disabled or gate is closed
+        if not camera_config.detect.enabled or (
+            analytics_mode == AnalyticsModeEnum.gate and not gate_open
+        ):
             object_tracker.match_and_update(frame_name, frame_time, [])
+        elif analytics_mode == AnalyticsModeEnum.camera:
+            ext_obj_dets, ext_attr_dets = external_detections_to_frigate(
+                ext_detections,
+                frame_shape,
+                camera_config.objects.track,
+                camera_config.objects.filters,
+                all_attributes,
+            )
+            consolidated_detections = reduce_detections(
+                frame_shape, ext_obj_dets + ext_attr_dets
+            )
+            tracked_detections = [
+                d for d in consolidated_detections if d[0] not in all_attributes
+            ]
+            object_tracker.match_and_update(frame_name, frame_time, tracked_detections)
         else:
             # get stationary object ids
             # check every Nth frame for stationary objects
@@ -358,7 +439,16 @@ def process_frames(
                 )
             )
 
-            if not motion_detector.is_calibrating() and not ptz_moving:
+            if analytics_mode == AnalyticsModeEnum.propose:
+                proposed_regions = propose_regions_from_detections(
+                    ext_detections,
+                    frame_shape,
+                    region_min_size,
+                    regions,
+                )
+                regions += proposed_regions
+                startup_scan = False
+            elif not motion_detector.is_calibrating() and not ptz_moving:
                 # find motion boxes that are not inside tracked object regions
                 standalone_motion_boxes = [
                     b for b in motion_boxes if not inside_any(b, regions)
@@ -388,6 +478,13 @@ def process_frames(
                     frame_shape, region_min_size, region_grid
                 ):
                     regions.append(region)
+                if gate_just_opened and not regions:
+                    size = min(frame_shape[0], frame_shape[1])
+                    regions.append((0, 0, size, size))
+                    if frame_shape[1] > size:
+                        regions.append(
+                            (frame_shape[1] - size, 0, frame_shape[1], size)
+                        )
                 startup_scan = False
 
             # resize regions and detect
@@ -417,6 +514,16 @@ def process_frames(
                         camera_config.objects.filters,
                     )
                 )
+
+            if analytics_mode == AnalyticsModeEnum.propose and ext_detections:
+                _, ext_attr_dets = external_detections_to_frigate(
+                    ext_detections,
+                    frame_shape,
+                    camera_config.objects.track,
+                    camera_config.objects.filters,
+                    all_attributes,
+                )
+                detections.extend(ext_attr_dets)
 
             consolidated_detections = reduce_detections(frame_shape, detections)
 
@@ -459,6 +566,17 @@ def process_frames(
                 detections[selected_object_id]["attributes"].append(
                     attribute.get_tracking_data()
                 )
+
+        if analytics_active and detections:
+            annotate_tracked_objects(
+                detections,
+                ext_detections,
+                analytics_mode,
+                frame_shape,
+                recent_camera_events=analytics_manager.get_recent_camera_events(
+                    frame_time
+                ),
+            )
 
         # debug object tracking
         if False:
@@ -551,6 +669,8 @@ def process_frames(
             camera_metrics.detection_fps.value = object_detector.fps.eps()
             frame_manager.close(frame_name)
 
+    if owns_analytics_manager:
+        analytics_manager.stop()
     motion_detector.stop()
     requestor.stop()
     config_subscriber.stop()

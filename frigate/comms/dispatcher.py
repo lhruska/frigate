@@ -73,6 +73,8 @@ class Dispatcher:
         self._camera_settings_handlers: dict[str, Callable] = {
             "audio": self._on_audio_command,
             "audio_transcription": self._on_audio_transcription_command,
+            "camera_analytics": self._on_camera_analytics_command,
+            "camera_analytics_mode": self._on_camera_analytics_mode_command,
             "detect": self._on_detect_command,
             "enabled": self._on_enabled_command,
             "improve_contrast": self._on_motion_improve_contrast_command,
@@ -567,6 +569,67 @@ class Dispatcher:
         )
         self._runtime_state.set(camera_name, "detect", detect_settings.enabled)
         self.publish(f"{camera_name}/detect/state", payload, retain=True)
+
+    def _on_camera_analytics_command(self, camera_name: str, payload: str) -> None:
+        """Callback for camera_analytics ON/OFF topic."""
+        analytics_settings = self.config.cameras[camera_name].camera_analytics
+
+        if payload == "ON":
+            if not analytics_settings.enabled:
+                logger.info("Turning on camera_analytics for %s", camera_name)
+                analytics_settings.enabled = True
+        elif payload == "OFF":
+            if analytics_settings.enabled:
+                logger.info("Turning off camera_analytics for %s", camera_name)
+                analytics_settings.enabled = False
+        else:
+            logger.warning(
+                "Invalid camera_analytics payload for %s: %s", camera_name, payload
+            )
+            return
+
+        self.config_updater.publish_update(
+            CameraConfigUpdateTopic(
+                CameraConfigUpdateEnum.camera_analytics, camera_name
+            ),
+            analytics_settings,
+        )
+        self.publish(f"{camera_name}/camera_analytics/state", payload, retain=True)
+
+    def _on_camera_analytics_mode_command(
+        self, camera_name: str, payload: str
+    ) -> None:
+        """Callback for camera_analytics_mode topic."""
+        from frigate.camera_analytics.types import AnalyticsModeEnum
+
+        analytics_settings = self.config.cameras[camera_name].camera_analytics
+        try:
+            new_mode = AnalyticsModeEnum(payload.strip().lower())
+        except ValueError:
+            logger.warning(
+                "Invalid camera_analytics mode for %s: %s", camera_name, payload
+            )
+            return
+
+        if analytics_settings.mode != new_mode:
+            logger.info(
+                "Setting camera_analytics mode for %s to %s",
+                camera_name,
+                new_mode.value,
+            )
+            analytics_settings.mode = new_mode
+
+        self.config_updater.publish_update(
+            CameraConfigUpdateTopic(
+                CameraConfigUpdateEnum.camera_analytics, camera_name
+            ),
+            analytics_settings,
+        )
+        self.publish(
+            f"{camera_name}/camera_analytics_mode/state",
+            new_mode.value,
+            retain=True,
+        )
 
     def _on_enabled_command(self, camera_name: str, payload: str) -> None:
         """Callback for camera topic."""

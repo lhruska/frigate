@@ -433,12 +433,21 @@ def _materialize_for_ws(
             return None
         allowed = _ws_allowed_cameras(ws, config)
         cameras_block = parsed_payload.get("cameras")
-        if isinstance(cameras_block, dict):
-            filtered_cameras = {
-                name: data for name, data in cameras_block.items() if name in allowed
-            }
+        analytics_block = parsed_payload.get("camera_analytics")
+        if isinstance(cameras_block, dict) or isinstance(analytics_block, dict):
             reshaped = dict(parsed_payload)
-            reshaped["cameras"] = filtered_cameras
+            if isinstance(cameras_block, dict):
+                reshaped["cameras"] = {
+                    name: data
+                    for name, data in cameras_block.items()
+                    if name in allowed
+                }
+            if isinstance(analytics_block, dict):
+                reshaped["camera_analytics"] = {
+                    name: data
+                    for name, data in analytics_block.items()
+                    if name in allowed
+                }
             return _wrap_envelope(topic, reshaped)
         return full_message
 

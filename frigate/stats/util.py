@@ -408,6 +408,20 @@ def stats_snapshot(
             **connection_quality,
         }
 
+        if camera_config.camera_analytics.enabled:
+            analytics_stats = stats.setdefault("camera_analytics", {})
+            raw_analytics = getattr(camera_stats, "camera_analytics_stats", None)
+            analytics_stats[name] = (
+                dict(raw_analytics)
+                if raw_analytics
+                else {
+                    "enabled": True,
+                    "provider": camera_config.camera_analytics.provider.type,
+                    "mode": camera_config.camera_analytics.mode.value,
+                    "connected": False,
+                }
+            )
+
     stats["detectors"] = get_detector_stats(stats_tracking)
     stats["camera_fps"] = round(total_camera_fps, 2)
     stats["process_fps"] = round(total_process_fps, 2)
