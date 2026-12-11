@@ -238,9 +238,14 @@ class OnvifEventsProvider(AnalyticsProvider):
         import aiohttp
 
         backoff_s = 1.0
-        timeout = aiohttp.ClientTimeout(total=15.0)
+        # Tapo cameras close TCP sockets after SOAP responses, so force_close
+        # prevents aiohttp from trying to reuse stale keep-alive connections.
+        timeout = aiohttp.ClientTimeout(total=30.0, sock_connect=6.0, sock_read=20.0)
+        connector = aiohttp.TCPConnector(force_close=True)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(
+            timeout=timeout, connector=connector
+        ) as session:
             while not stop_event.is_set():
                 try:
                     events_url = await self._discover_events_url(session)
@@ -275,7 +280,10 @@ class OnvifEventsProvider(AnalyticsProvider):
         self, session: Any, url: str, body_xml: str
     ) -> bytes:
         payload = build_soap_envelope(body_xml, self._username, self._password)
-        headers = {"Content-Type": "application/soap+xml; charset=utf-8"}
+        headers = {
+            "Content-Type": "application/soap+xml; charset=utf-8",
+            "Connection": "close",
+        }
         async with session.post(url, data=payload, headers=headers) as resp:
             raw = await resp.read()
             if resp.status >= 400:
@@ -323,6 +331,7 @@ class OnvifEventsProvider(AnalyticsProvider):
         self.stats.connected = True
         self.stats.last_error = None
         last_renew = time.monotonic()
+        consecutive_timeouts = 0
 
         try:
             while not stop_event.is_set():
@@ -336,14 +345,25 @@ class OnvifEventsProvider(AnalyticsProvider):
                     )
                     last_renew = time.monotonic()
 
-                pull_raw = await self._soap_post(
-                    session,
-                    sub_addr,
-                    '<tev:PullMessages xmlns:tev="http://www.onvif.org/ver10/events/wsdl">'
-                    "<tev:Timeout>PT5S</tev:Timeout>"
-                    "<tev:MessageLimit>50</tev:MessageLimit>"
-                    "</tev:PullMessages>",
-                )
+                try:
+                    pull_raw = await self._soap_post(
+                        session,
+                        sub_addr,
+                        '<tev:PullMessages xmlns:tev="http://www.onvif.org/ver10/events/wsdl">'
+                        "<tev:Timeout>PT5S</tev:Timeout>"
+                        "<tev:MessageLimit>50</tev:MessageLimit>"
+                        "</tev:PullMessages>",
+                    )
+                    consecutive_timeouts = 0
+                except asyncio.TimeoutError:
+                    # Some Tapo firmware occasionally delays empty PullMessages
+                    # replies beyond Timeout; tolerate a single quiet timeout
+                    # before recreating the subscription.
+                    consecutive_timeouts += 1
+                    if consecutive_timeouts >= 2:
+                        raise
+                    continue
+
                 parsed = parse_onvif_notifications(pull_raw, source_name=self.type_key)
                 for ev in self.filter_state_changes(parsed):
                     self.stats.events_received += 1
