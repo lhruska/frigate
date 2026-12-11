@@ -23,6 +23,7 @@ from ..classification import (
     CameraLicensePlateRecognitionConfig,
     CameraSemanticSearchConfig,
 )
+from .analytics import CameraAnalyticsConfig
 from .audio import AudioConfig
 from .birdseye import BirdseyeCameraConfig
 from .detect import DetectConfig
@@ -87,6 +88,11 @@ class CameraConfig(FrigateBaseModel):
         default_factory=BirdseyeCameraConfig,
         title="Birdseye",
         description="Settings for the Birdseye composite view that composes multiple camera feeds into a single layout.",
+    )
+    camera_analytics: CameraAnalyticsConfig = Field(
+        default_factory=CameraAnalyticsConfig,
+        title="Camera analytics",
+        description="Settings for integrating on-camera object detections and events for this camera.",
     )
     detect: DetectConfig = Field(
         default_factory=DetectConfig,

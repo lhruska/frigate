@@ -40,6 +40,7 @@ from frigate.util.services import auto_detect_hwaccel
 from .auth import AuthConfig
 from .base import FrigateBaseModel
 from .camera import CameraConfig, CameraLiveConfig
+from .camera.analytics import CameraAnalyticsConfig
 from .camera.audio import AudioConfig, AudioFilterConfig
 from .camera.birdseye import BirdseyeConfig
 from .camera.detect import DetectConfig
@@ -528,6 +529,11 @@ class FrigateConfig(FrigateBaseModel):
         title="Birdseye",
         description="Settings for the Birdseye composite view that composes multiple camera feeds into a single layout.",
     )
+    camera_analytics: CameraAnalyticsConfig = Field(
+        default_factory=CameraAnalyticsConfig,
+        title="Camera analytics",
+        description="Settings for integrating on-camera object detections and events for all cameras; can be overridden per-camera.",
+    )
     detect: DetectConfig = Field(
         default_factory=DetectConfig,
         title="Object Detection",
@@ -705,6 +711,7 @@ class FrigateConfig(FrigateBaseModel):
                 "audio": ...,
                 "audio_transcription": ...,
                 "birdseye": ...,
+                "camera_analytics": ...,
                 "face_recognition": ...,
                 "lpr": ...,
                 "record": ...,

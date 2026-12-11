@@ -79,6 +79,98 @@
       "description": "Numeric position controlling the camera's ordering in the Birdseye layout."
     }
   },
+  "camera_analytics": {
+    "label": "Camera analytics",
+    "description": "Settings for integrating on-camera object detections and events for this camera.",
+    "enabled": {
+      "label": "Enable camera analytics",
+      "description": "Enable external on-camera analytics integration for this camera."
+    },
+    "mode": {
+      "label": "Analytics mode",
+      "description": "How camera analytics interacts with Frigate detection: frigate, verify, propose, camera, or gate."
+    },
+    "provider": {
+      "label": "Analytics provider",
+      "description": "Provider plugin settings used to receive detections or events from the camera.",
+      "type": {
+        "label": "Provider type",
+        "description": "Registered camera analytics provider plugin key (for example: onvif_events, tapo_sei)."
+      },
+      "input": {
+        "label": "Stream input URL",
+        "description": "RTSP stream URL for video-embedded analytics providers such as tapo_sei. Defaults to the camera detect input when omitted."
+      },
+      "host": {
+        "label": "Camera host",
+        "description": "Hostname or IP address for event providers such as onvif_events. Defaults to the camera onvif.host when omitted."
+      },
+      "port": {
+        "label": "Camera port",
+        "description": "Port for event providers such as onvif_events. Defaults to the camera onvif.port when omitted."
+      },
+      "user": {
+        "label": "Username",
+        "description": "Username for authenticating with the camera analytics endpoint. Defaults to onvif.user when omitted."
+      },
+      "password": {
+        "label": "Password",
+        "description": "Password for authenticating with the camera analytics endpoint. Defaults to onvif.password when omitted."
+      },
+      "transport": {
+        "label": "ONVIF transport",
+        "description": "ONVIF event delivery mode: pullpoint or push webhook."
+      }
+    },
+    "labels": {
+      "label": "Label mapping",
+      "description": "Maps provider-native detection types to Frigate object or attribute labels."
+    },
+    "default_score": {
+      "label": "Default confidence score",
+      "description": "Confidence score assigned when the camera reports a box without a numeric score."
+    },
+    "hold_time": {
+      "label": "Box hold time seconds",
+      "description": "Seconds to keep the last camera bounding box alive after the camera stops reporting it."
+    },
+    "tolerance_ms": {
+      "label": "Timestamp alignment tolerance (ms)",
+      "description": "Maximum time difference in milliseconds when matching camera detections to a Frigate video frame."
+    },
+    "gate": {
+      "label": "Gate mode timing",
+      "description": "Window timing settings when mode is set to gate.",
+      "pre_roll": {
+        "label": "Pre-roll seconds",
+        "description": "Seconds of buffered context to keep before a gate trigger activates."
+      },
+      "post_roll": {
+        "label": "Post-roll seconds",
+        "description": "Seconds to keep Frigate detection active after the camera clears its trigger."
+      },
+      "debounce_hold": {
+        "label": "Debounce hold seconds",
+        "description": "Minimum seconds to keep a pulsing camera trigger active."
+      },
+      "stuck_timeout": {
+        "label": "Stuck trigger timeout seconds",
+        "description": "Maximum seconds a trigger may remain continuously active before being reset as stuck."
+      }
+    },
+    "triggers": {
+      "label": "Gate triggers",
+      "description": "Camera event categories that open the Frigate detection gate. Raw camera motion never opens the gate.",
+      "enabled": {
+        "label": "Trigger enabled",
+        "description": "Whether this camera detection category opens the Frigate detection gate."
+      }
+    },
+    "motion_source": {
+      "label": "Recording motion source",
+      "description": "Whether recording motion metadata comes from Frigate motion detection or camera motion events."
+    }
+  },
   "detect": {
     "label": "Object Detection",
     "description": "Settings for the detection/detect role used to run object detection and initialize trackers.",

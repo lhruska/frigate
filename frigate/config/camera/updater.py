@@ -16,6 +16,7 @@ class CameraConfigUpdateEnum(str, Enum):
     audio_transcription = "audio_transcription"
     autotracking = "autotracking"  # ptz autotracking only, without an onvif reinit
     birdseye = "birdseye"
+    camera_analytics = "camera_analytics"
     detect = "detect"
     enabled = "enabled"
     ffmpeg = "ffmpeg"
@@ -113,6 +114,8 @@ class CameraConfigUpdateSubscriber:
             config.audio_transcription = updated_config
         elif update_type == CameraConfigUpdateEnum.birdseye:
             config.birdseye = updated_config
+        elif update_type == CameraConfigUpdateEnum.camera_analytics:
+            config.camera_analytics = updated_config
         elif update_type == CameraConfigUpdateEnum.detect:
             config.detect = updated_config
         elif update_type == CameraConfigUpdateEnum.enabled:

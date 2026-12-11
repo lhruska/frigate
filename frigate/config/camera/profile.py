@@ -5,6 +5,7 @@ from ..classification import (
     CameraFaceRecognitionConfig,
     CameraLicensePlateRecognitionConfig,
 )
+from .analytics import CameraAnalyticsConfig
 from .audio import AudioConfig
 from .birdseye import BirdseyeCameraConfig
 from .detect import DetectConfig
@@ -30,6 +31,7 @@ class CameraProfileConfig(FrigateBaseModel):
     enabled: bool | None = None
     audio: AudioConfig | None = None
     birdseye: BirdseyeCameraConfig | None = None
+    camera_analytics: CameraAnalyticsConfig | None = None
     detect: DetectConfig | None = None
     face_recognition: CameraFaceRecognitionConfig | None = None
     lpr: CameraLicensePlateRecognitionConfig | None = None

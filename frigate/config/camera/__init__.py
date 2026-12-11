@@ -1,3 +1,4 @@
+from .analytics import *  # noqa: F403
 from .audio import *  # noqa: F403
 from .birdseye import *  # noqa: F403
 from .camera import *  # noqa: F403
