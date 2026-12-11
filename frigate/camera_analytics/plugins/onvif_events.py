@@ -247,8 +247,10 @@ class OnvifEventsProvider(AnalyticsProvider):
             timeout=timeout, connector=connector
         ) as session:
             while not stop_event.is_set():
+                connected_at: float | None = None
                 try:
                     events_url = await self._discover_events_url(session)
+                    connected_at = time.monotonic()
                     if self._transport == "push":
                         await self._run_push(session, events_url, on_event, stop_event)
                     else:
@@ -259,6 +261,14 @@ class OnvifEventsProvider(AnalyticsProvider):
                 except asyncio.CancelledError:
                     raise
                 except (aiohttp.ClientError, OSError, asyncio.TimeoutError, RuntimeError) as err:
+                    # Reset backoff if the session had been healthy for >20s so a
+                    # sporadic Tapo socket timeout reconnects in 1s instead of 30s.
+                    if (
+                        self.stats.connected
+                        and connected_at is not None
+                        and (time.monotonic() - connected_at) >= 20.0
+                    ):
+                        backoff_s = 1.0
                     self.stats.connected = False
                     self.stats.reconnects += 1
                     self.stats.last_error = f"{type(err).__name__}: {err}"
