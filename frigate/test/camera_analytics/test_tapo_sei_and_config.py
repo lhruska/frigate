@@ -186,6 +186,36 @@ class TestOnvifEventsProvider(unittest.TestCase):
         self.assertEqual(deduped[1].kind, "package")
         self.assertTrue(deduped[1].active)
 
+    def test_parses_vigi_tp_smart_event_and_specific_item_priority(self) -> None:
+        xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <SOAP-ENV:Envelope xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope"
+                           xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"
+                           xmlns:tt="http://www.onvif.org/ver10/schema">
+          <SOAP-ENV:Body>
+            <wsnt:Notify>
+              <wsnt:NotificationMessage>
+                <wsnt:Topic>tns1:RuleEngine/TPSmartEventDetector/TPSmartEvent</wsnt:Topic>
+                <wsnt:Message><tt:Message><tt:Data>
+                  <tt:SimpleItem Name="IsTPSmartEvent" Value="true"/>
+                </tt:Data></tt:Message></wsnt:Message>
+              </wsnt:NotificationMessage>
+              <wsnt:NotificationMessage>
+                <wsnt:Topic>tns1:RuleEngine/TPSmartEventDetector/TPSmartEvent</wsnt:Topic>
+                <wsnt:Message><tt:Message><tt:Data>
+                  <tt:SimpleItem Name="IsVehicle" Value="true"/>
+                </tt:Data></tt:Message></wsnt:Message>
+              </wsnt:NotificationMessage>
+            </wsnt:Notify>
+          </SOAP-ENV:Body>
+        </SOAP-ENV:Envelope>"""
+
+        events = parse_onvif_notifications(xml, now=200.0)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0].kind, "smart_event")
+        self.assertTrue(events[0].active)
+        self.assertEqual(events[1].kind, "vehicle")
+        self.assertTrue(events[1].active)
+
 
 class TestCameraAnalyticsConfig(unittest.TestCase):
     def test_disabled_by_default(self) -> None:

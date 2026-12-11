@@ -43,6 +43,7 @@ SIMPLE_ITEM_KIND_MAP: dict[str, str] = {
     "IsAnimal": "animal",
     "IsPackageDeliver": "package",
     "IsPackagePickup": "package",
+    "IsTPSmartEvent": "smart_event",
     "IsMotion": "motion",
     "State": "motion",
     "IsTamper": "tamper",
@@ -52,6 +53,7 @@ SIMPLE_ITEM_KIND_MAP: dict[str, str] = {
 
 TOPIC_KIND_FALLBACK: tuple[tuple[str, str], ...] = (
     ("PeopleDetector/People", "person"),
+    ("TPSmartEventDetector/TPSmartEvent", "smart_event"),
     ("LineCrossDetector", "linecross"),
     ("IntrusionDetector", "intrusion"),
     ("TamperDetector", "tamper"),

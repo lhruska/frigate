@@ -125,6 +125,7 @@ def _default_triggers() -> dict[str, CameraAnalyticsTriggerConfig]:
         "vehicle": CameraAnalyticsTriggerConfig(enabled=True),
         "animal": CameraAnalyticsTriggerConfig(enabled=False),
         "package": CameraAnalyticsTriggerConfig(enabled=True),
+        "smart_event": CameraAnalyticsTriggerConfig(enabled=True),
     }
 
 
