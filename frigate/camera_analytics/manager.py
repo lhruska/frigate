@@ -320,5 +320,5 @@ class CameraAnalyticsManager:
         stats_payload["enabled"] = self._config.enabled
         stats_payload["mode"] = self._config.mode.value
         stats_payload["gate_open"] = gate_open
-        metrics_dict.clear()
+        # Update keys in place without clear() so DictProxy readers never see missing keys
         metrics_dict.update(stats_payload)

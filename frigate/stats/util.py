@@ -411,9 +411,10 @@ def stats_snapshot(
         if camera_config.camera_analytics.enabled:
             analytics_stats = stats.setdefault("camera_analytics", {})
             raw_analytics = getattr(camera_stats, "camera_analytics_stats", None)
+            snapshot = raw_analytics.copy() if raw_analytics is not None else {}
             analytics_stats[name] = (
-                dict(raw_analytics)
-                if raw_analytics
+                snapshot
+                if snapshot
                 else {
                     "enabled": True,
                     "provider": camera_config.camera_analytics.provider.type,
