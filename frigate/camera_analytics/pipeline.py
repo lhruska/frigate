@@ -162,6 +162,9 @@ def annotate_tracked_objects(
             obj["source"] = "camera"
             obj["camera_verified"] = True
             obj["camera_score"] = round(float(obj.get("score", 0.0)), 4)
+        elif mode == AnalyticsModeEnum.gate:
+            obj["source"] = "both"
+            obj["camera_verified"] = True
         else:
             best_score: float | None = None
             best_iou = 0.0

@@ -422,6 +422,8 @@ class TestProcessFramesAnalyticsModes(unittest.TestCase):
         _, _, _, detections, _, _ = outputs[3]
         self.assertGreaterEqual(len(detections), 1)
         self.assertTrue(all(d["label"] == "person" for d in detections.values()))
+        self.assertTrue(all(d.get("source") == "both" for d in detections.values()))
+        self.assertTrue(all(d.get("camera_verified") is True for d in detections.values()))
         # motion_detector warmed up on 3 pre-roll frames + 1 live open frame = 4 calls
         self.assertEqual(motion_det.detect.call_count, 4)
         self.assertGreaterEqual(obj_det.detect.call_count, 4)
