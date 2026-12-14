@@ -29,22 +29,7 @@ jobs:
       - name: Checkout fork
         uses: actions/checkout@v4
 
-      - name: Run camera_analytics unit tests in upstream Frigate image
-        run: |
-          docker run --rm --entrypoint python3 \
-            -v "${{ github.workspace }}/frigate:/opt/frigate/frigate:ro" \
-            -w /opt/frigate \
-            "ghcr.io/blakeblackshear/frigate:${BASE_TAG}" \
-            -m unittest discover -s frigate/test/camera_analytics -v
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push overlay image
+      - name: Build overlay image
         run: |
           SHORT_SHA="${GITHUB_SHA::8}"
           cat <<'EOF' > Dockerfile.overlay
@@ -63,5 +48,23 @@ jobs:
             -t "${IMAGE_NAME}:${BASE_TAG}-latest" \
             .
 
+      - name: Run camera_analytics unit tests in built overlay image
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
+          docker run --rm --entrypoint python3 \
+            -w /opt/frigate \
+            "${IMAGE_NAME}:${BASE_TAG}-${SHORT_SHA}" \
+            -m unittest discover -s frigate/test/camera_analytics -v
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push overlay image to GHCR
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
           docker push "${IMAGE_NAME}:${BASE_TAG}-${SHORT_SHA}"
           docker push "${IMAGE_NAME}:${BASE_TAG}-latest"
