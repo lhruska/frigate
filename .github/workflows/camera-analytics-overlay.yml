@@ -35,7 +35,9 @@ jobs:
           cat <<'EOF' > Dockerfile.overlay
           ARG BASE_IMAGE
           ARG VERSION_STR
+          ARG SOURCE_URL
           FROM ${BASE_IMAGE}
+          LABEL org.opencontainers.image.source="${SOURCE_URL}"
           COPY frigate/ /opt/frigate/frigate/
           RUN printf 'VERSION = "%s"\n' "${VERSION_STR}" > /opt/frigate/frigate/version.py
           EOF
@@ -44,6 +46,7 @@ jobs:
             -f Dockerfile.overlay \
             --build-arg "BASE_IMAGE=ghcr.io/blakeblackshear/frigate:${BASE_TAG}" \
             --build-arg "VERSION_STR=${BASE_TAG}-camera-analytics" \
+            --build-arg "SOURCE_URL=https://github.com/${GITHUB_REPOSITORY}" \
             -t "${IMAGE_NAME}:${BASE_TAG}-${SHORT_SHA}" \
             -t "${IMAGE_NAME}:${BASE_TAG}-latest" \
             .
