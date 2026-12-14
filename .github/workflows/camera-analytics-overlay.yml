@@ -1,0 +1,67 @@
+name: Build Camera Analytics Overlay
+
+on:
+  push:
+    branches:
+      - feature/camera-analytics
+    paths:
+      - "frigate/**"
+      - ".github/workflows/camera-analytics-overlay.yml"
+  workflow_dispatch:
+    inputs:
+      base_tag:
+        description: "Upstream ghcr.io/blakeblackshear/frigate tag"
+        required: false
+        default: "0.18.2"
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  BASE_TAG: ${{ github.event.inputs.base_tag || '0.18.2' }}
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/frigate-camera-analytics
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+
+      - name: Run camera_analytics unit tests in upstream Frigate image
+        run: |
+          docker run --rm --entrypoint python3 \
+            -v "${{ github.workspace }}/frigate:/opt/frigate/frigate:ro" \
+            -w /opt/frigate \
+            "ghcr.io/blakeblackshear/frigate:${BASE_TAG}" \
+            -m unittest discover -s frigate/test/camera_analytics -v
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push overlay image
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
+          cat <<'EOF' > Dockerfile.overlay
+          ARG BASE_IMAGE
+          ARG VERSION_STR
+          FROM ${BASE_IMAGE}
+          COPY frigate/ /opt/frigate/frigate/
+          RUN printf 'VERSION = "%s"\n' "${VERSION_STR}" > /opt/frigate/frigate/version.py
+          EOF
+
+          docker build \
+            -f Dockerfile.overlay \
+            --build-arg "BASE_IMAGE=ghcr.io/blakeblackshear/frigate:${BASE_TAG}" \
+            --build-arg "VERSION_STR=${BASE_TAG}-camera-analytics" \
+            -t "${IMAGE_NAME}:${BASE_TAG}-${SHORT_SHA}" \
+            -t "${IMAGE_NAME}:${BASE_TAG}-latest" \
+            .
+
+          docker push "${IMAGE_NAME}:${BASE_TAG}-${SHORT_SHA}"
+          docker push "${IMAGE_NAME}:${BASE_TAG}-latest"
