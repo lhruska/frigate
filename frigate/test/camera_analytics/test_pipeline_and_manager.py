@@ -140,6 +140,60 @@ class TestPipelineHelpers(unittest.TestCase):
         self.assertEqual(detections["obj2"]["source"], "frigate")
         self.assertFalse(detections["obj2"]["camera_verified"])
 
+    def test_annotate_sticky_latch_and_eviction(self) -> None:
+        verified: dict[str, float] = {}
+        ext = [
+            ExternalDetection(
+                frame_time=1.0,
+                label="person",
+                score=0.82,
+                box=(100 / 1280, 100 / 720, 300 / 1280, 500 / 720),
+                source="tapo_sei",
+                raw_type=4,
+            )
+        ]
+
+        # Frame 1: matched with camera box -> latched
+        det_frame1 = {
+            "obj1": {"label": "person", "box": (100, 100, 300, 500), "score": 0.9}
+        }
+        annotate_tracked_objects(
+            det_frame1,
+            ext,
+            AnalyticsModeEnum.propose,
+            (720, 1280),
+            verified_objects=verified,
+        )
+        self.assertTrue(det_frame1["obj1"]["camera_verified"])
+        self.assertEqual(det_frame1["obj1"]["source"], "both")
+        self.assertAlmostEqual(det_frame1["obj1"]["camera_score"], 0.82)
+        self.assertIn("obj1", verified)
+
+        # Frame 2: camera stops emitting box (trailing disappeared frame) -> latch preserved
+        det_frame2 = {
+            "obj1": {"label": "person", "box": (105, 100, 305, 500), "score": 0.9}
+        }
+        annotate_tracked_objects(
+            det_frame2,
+            [],
+            AnalyticsModeEnum.propose,
+            (720, 1280),
+            verified_objects=verified,
+        )
+        self.assertTrue(det_frame2["obj1"]["camera_verified"])
+        self.assertEqual(det_frame2["obj1"]["source"], "both")
+        self.assertAlmostEqual(det_frame2["obj1"]["camera_score"], 0.82)
+
+        # Frame 3: track ended -> evicted from latch dict
+        annotate_tracked_objects(
+            {},
+            [],
+            AnalyticsModeEnum.propose,
+            (720, 1280),
+            verified_objects=verified,
+        )
+        self.assertEqual(verified, {})
+
     def test_propose_regions_creates_square_regions(self) -> None:
         ext = [
             ExternalDetection(
@@ -335,6 +389,48 @@ class TestProcessFramesAnalyticsModes(unittest.TestCase):
         tracked = next(iter(detections.values()))
         self.assertEqual(tracked["source"], "both")
         self.assertTrue(tracked["camera_verified"])
+
+    def test_propose_mode_preserves_camera_verified_after_camera_box_disappears(
+        self,
+    ) -> None:
+        cfg = CameraAnalyticsConfig(
+            enabled=True,
+            mode=AnalyticsModeEnum.propose,
+            provider=CameraAnalyticsProviderConfig(type="tapo_sei"),
+        )
+
+        class _DisappearingSeiStub(_StubAnalyticsManager):
+            def lookup(self, frame_time: float) -> list[ExternalDetection]:
+                # Camera emits SEI box on first 2 frames, then stops while Frigate
+                # keeps tracking the object through its disappeared window.
+                if frame_time <= 1000.25:
+                    return [
+                        ExternalDetection(
+                            frame_time,
+                            "person",
+                            0.84,
+                            (0.35, 0.25, 0.5, 0.75),
+                            "tapo_sei",
+                            4,
+                        )
+                    ]
+                return []
+
+        stub = _DisappearingSeiStub()
+        outputs, motion_det, _ = self._run_frames(
+            cfg,
+            stub,
+            detector_outputs=[("person", 0.91, (0.15, 0.2, 0.85, 0.75))],
+            num_frames=5,
+        )
+        self.assertEqual(motion_det.detect.call_count, 0)
+        # Last frame has no SEI boxes, yet the tracked object must retain verification
+        _, _, _, detections, _, _ = outputs[-1]
+        self.assertEqual(len(detections), 1)
+        tracked = next(iter(detections.values()))
+        self.assertEqual(tracked["source"], "both")
+        self.assertTrue(tracked["camera_verified"])
+        self.assertAlmostEqual(tracked["camera_score"], 0.84)
 
     def test_propose_mode_forwards_camera_motion_boxes_without_running_detector(
         self,
